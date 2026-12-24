@@ -1,0 +1,21 @@
+{
+  "name": "qrunker",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Low-profile Krunker client overlay with aim assist, subtle markers and a client-side skin changer.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "test": "npm run build && node --test tests/build.test.mjs tests/logic.test.mjs tests/ui.test.mjs",
+    "test:live": "npm run build && npm run build:dev && node --test tests/live.test.mjs",
+    "preview": "node scripts/preview-server.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.56.1"
+  }
+}

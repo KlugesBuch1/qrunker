@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>qrunker harness</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e13; }
+  body {
+    background:
+      radial-gradient(1200px 520px at 50% 34%, rgba(66, 86, 112, 0.55), rgba(11, 14, 19, 0) 70%),
+      linear-gradient(180deg, #10151d 0%, #0d1218 52%, #070a0e 52.2%, #0a0e13 100%);
+  }
+  #game-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+</style>
+</head>
+<body>
+<canvas id="game-overlay"></canvas>
+<script src="../src/client/cheat.js"></script>
+<script>
+(function () {
+  'use strict';
+  const canvas = document.getElementById('game-overlay');
+  const ctx = canvas.getContext('2d');
+  function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const counts = {};
+  ['clearRect', 'fillRect', 'strokeRect', 'beginPath', 'arc', 'stroke', 'fill', 'fillText', 'moveTo', 'lineTo', 'save', 'restore', 'setTransform', 'setLineDash'].forEach(function (m) {
+    const original = ctx[m].bind(ctx);
+    ctx[m] = function () {
+      counts[m] = (counts[m] || 0) + 1;
+      return original.apply(ctx, arguments);
+    };
+  });
+
+  class Vec3 {
+    constructor(x, y, z) { this.x = x || 0; this.y = y || 0; this.z = z || 0; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    project(cam) {
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const f = 1 / Math.tan((cam.fov * Math.PI / 180) / 2);
+      if (this.z >= -0.01) {
+        this.x = 0; this.y = 0; this.z = 2;
+        return this;
+      }
+      const ndcX = (this.x / -this.z) * (f / aspect);
+      const ndcY = (this.y / -this.z) * f;
+      this.x = ndcX; this.y = ndcY; this.z = 0.5;
+      return this;
+    }
+  }
+
+  function thumb(kind, color) {
+    const c = color || '#e7a53d';
+    let shape = '';
+    if (kind === 'weapon') shape = '<path d="M8 23h29l6-6h7v6h6v7H37l-4 4H20l-3-4H8z" fill="' + c + '"/><rect x="20" y="31" width="7" height="7" rx="1" fill="#20252e"/>';
+    else if (kind === 'hat') shape = '<path d="M19 26c0-9 5-14 13-14s13 5 13 14v4H19z" fill="' + c + '"/><rect x="11" y="28" width="42" height="6" rx="3" fill="' + c + '" opacity=".65"/>';
+    else if (kind === 'melee') shape = '<path d="M51 8L22 29l-4 4 5 5 4-4 21-29z" fill="' + c + '"/><rect x="12" y="34" width="12" height="7" rx="2" transform="rotate(45 18 37)" fill="#5f6c7e"/>';
+    else if (kind === 'face') shape = '<circle cx="32" cy="23" r="14" fill="' + c + '"/><circle cx="26" cy="20" r="2.2" fill="#151a21"/><circle cx="38" cy="20" r="2.2" fill="#151a21"/><path d="M25 29c4 4 10 4 14 0" stroke="#151a21" stroke-width="2.5" fill="none" stroke-linecap="round"/>';
+    else shape = '<rect x="14" y="12" width="36" height="26" rx="7" fill="' + c + '" opacity=".85"/><circle cx="32" cy="25" r="8" fill="#151a21" opacity=".45"/>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 46">' + shape + '</svg>');
+  }
+
+  const state = {
+    regenCount: 0,
+    originalRenderCount: 0,
+    procInputCalls: 0,
+    keysReset: 0,
+    toggled: null,
+    blocked: new Set()
+  };
+
+  const itemDefs = [];
+  function addItem(name, type, weapon, rarity, kind, color) {
+    const index = itemDefs.length;
+    const item = { index: index, name: name, rarity: rarity, thumbnail: thumb(kind, color) };
+    if (type != null) item.type = type;
+    if (weapon != null) item.weapon = weapon;
+    itemDefs.push(item);
+    return index;
+  }
+  // weapon skins: Assault Rifle is weapon id 2 (class weapon index 1), Pistol is weapon id 3.
+  addItem('Arctic AK', null, 2, 2, 'weapon', '#9fc6e8');
+  addItem('Autumn AK', null, 2, 1, 'weapon', '#d79a55');
+  addItem('Blaze AK', null, 2, 4, 'weapon', '#e26a5a');
+  addItem('Alpha AK', null, 2, 0, 'weapon', '#8e99a8');
+  addItem('Bravo AK', null, 2, 3, 'weapon', '#b48be0');
+  addItem('Charlie AK', null, 2, 5, 'weapon', '#e7c15a');
+  addItem('Pistol Night', null, 3, 1, 'weapon', '#7e8ea3');
+  addItem('Pistol Gold', null, 3, 4, 'weapon', '#e7c15a');
+  addItem('Pistol Red', null, 3, 2, 'weapon', '#d96060');
+  addItem('Sniper Frost', null, 1, 4, 'weapon', '#9fc6e8');
+  addItem('Sniper Sand', null, 1, 0, 'weapon', '#c7ae82');
+  addItem('Top Hat', 1, null, 3, 'hat', '#d8c08d');
+  addItem('Cowboy Hat', 1, null, 1, 'hat', '#b7895c');
+  addItem('Cap', 1, null, 0, 'hat', '#7f93a8');
+  addItem('Beanie', 1, null, 1, 'hat', '#9c6e6e');
+  addItem('Crown', 1, null, 5, 'hat', '#e7c15a');
+  addItem('Halo', 1, null, 4, 'hat', '#d7e6f2');
+  addItem('Panda Body', 2, null, 2, 'body', '#e8e8e8');
+  addItem('Bear Body', 2, null, 1, 'body', '#9b7754');
+  addItem('Knight Body', 2, null, 4, 'body', '#7f8da0');
+  addItem('Hollow Fade', 3, null, 4, 'melee', '#d56d9a');
+  addItem('Frostlance', 3, null, 3, 'melee', '#9fc6e8');
+  addItem('Night Blade', 3, null, 2, 'melee', '#8e7ad6');
+  addItem('Vantablack', 5, null, 4, 'generic', '#3b4250');
+  addItem('Crimson Dye', 5, null, 2, 'generic', '#cc5555');
+  addItem('Happy Face', 7, null, 0, 'face', '#efc35b');
+  addItem('Robot Face', 7, null, 2, 'face', '#8fa3b8');
+  addItem('Red All Stars', 8, null, 1, 'generic', '#d65d5d');
+  addItem('Ghostie', 9, null, 2, 'generic', '#c8d6e6');
+  addItem('Gold Wrist', 11, null, 4, 'generic', '#e7c15a');
+  addItem('Demonic Wings', 14, null, 5, 'generic', '#d16868');
+  addItem('Bass Guitar', 14, null, 3, 'generic', '#b58a5c');
+  addItem('Jack O Lantern', 15, null, 3, 'generic', '#dfa04c');
+  addItem('Sun Glasses', 15, null, 1, 'generic', '#8fa3b8');
+  addItem('Kanji Card', 16, null, 2, 'generic', '#88a4bd');
+  addItem('Warp Card', 16, null, 4, 'generic', '#bd8fda');
+
+  const rarities = [
+    { color: '#9aa5b5' }, { color: '#63c78f' }, { color: '#66a8e0' }, { color: '#b48be0' },
+    { color: '#e7a53d' }, { color: '#e46d6d', animate: true }
+  ];
+
+  class MockAccount {
+    constructor(skins) {
+      this.name = 'Tester';
+      this.skins = skins || [{ ind: 1, cnt: 1, st: 1 }, { ind: 5, cnt: 1, st: 1 }];
+    }
+    hasSkin(ind) {
+      return this.skins.some(function (s) { return s && s.ind == ind; });
+    }
+  }
+  function makeAccount(skins) {
+    return new MockAccount(skins);
+  }
+
+  function makeMe() {
+    return {
+      isYou: true, active: true, health: 100, maxHealth: 100, x: 0, y: 0, z: 0, height: 11, crouchVal: 0,
+      team: 1, classIndex: 0, loadout: [1, 2, 12], secIndex: 2, velocity: { x: 0, z: 0 }, recoilAnimY: 0,
+      skins: [3, -1], hatIndex: 5, headIndex: -1, bodyIndex: -1, meleeIndex: -1, faceIndex: -1, backIndex: -1,
+      waistIndex: -1, petIndex: -1, wristIndex: -1, shoeIndex: -1, dyeIndex: 7, playerCardIndex: -1,
+      hatMetadata: { custom: 1 }, headMetadata: null, bodyMetadata: null, meleeMetadata: null, faceMetadata: null,
+      backMetadata: null, waistMetadata: null, petMetadata: null, wristMetadata: null, shoeMetadata: null,
+      objInstances: {},
+      procInputs: function () { state.procInputCalls++; }
+    };
+  }
+
+  const me = makeMe();
+  const controls = {
+    object: { rotation: { x: 0, y: 0, z: 0 } },
+    pchObjc: { rotation: { x: 0, y: 0, z: 0 } },
+    xDr: 0, yDr: 0, enabled: true, UsePointerLock: true,
+    resetKeys: function () { state.keysReset++; },
+    toggle: function (v) { state.toggled = v; }
+  };
+  const renderer = { camera: { fov: 75, position: new Vec3() } };
+
+  const game = {
+    gameState: 3,
+    mode: { teams: false },
+    classConfig: [
+      { name: 'Triggerman', loadout: [1], secondary: true },
+      { name: 'Hunter', loadout: [0], secondary: true }
+    ],
+    weaponConfig: [
+      { name: 'Sniper Rifle' }, { name: 'Assault Rifle' }, { name: 'Pistol' }, { name: 'SMG' }
+    ],
+    store: { skins: itemDefs, rarities: rarities },
+    players: {
+      list: [me],
+      regenMeshes: function (player) { state.regenCount++; }
+    },
+    AI: { ais: [] },
+    bots: { list: [] },
+    canSee: function (from, x, y, z) {
+      for (const p of state.blocked) {
+        if (Math.abs(p.x - x) < 0.25 && Math.abs(p.y - y) < 0.25 && Math.abs(p.z - z) < 0.25) return 1;
+      }
+      return null;
+    }
+  };
+
+  const overlay = {
+    canvas: canvas,
+    ctx: ctx,
+    scale: 1,
+    render: function (scale, g, c, r, player, delta) {
+      state.originalRenderCount++;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+  };
+
+  const mock = {
+    overlay: overlay,
+    game: game,
+    controls: controls,
+    renderer: renderer,
+    me: me,
+    state: state,
+    counts: counts,
+    account: makeAccount(),
+    makeAccount: makeAccount,
+    makeMe: makeMe,
+    renderOnce: function () { overlay.render(1, game, controls, renderer, mock.me, 16); },
+    startLoop: function () { if (!mock._timer) mock._timer = setInterval(mock.renderOnce, 30); },
+    stopLoop: function () { if (mock._timer) { clearInterval(mock._timer); mock._timer = 0; } },
+    resetCanvasCounts: function () { Object.keys(counts).forEach(function (k) { counts[k] = 0; }); },
+    resetScene: function () {
+      mock.stopLoop();
+      game.players.list = [mock.me];
+      game.AI.ais = [];
+      game.mode.teams = false;
+      state.blocked = new Set();
+      state.procInputCalls = 0;
+      state.regenCount = 0;
+      state.originalRenderCount = 0;
+      controls.object.rotation.y = 0;
+      controls.pchObjc.rotation.x = 0;
+      controls.xDr = 0;
+      controls.yDr = 0;
+      controls.enabled = true;
+    },
+    setMe: function (next) { mock.me = next; game.players.list = [next]; },
+    addTarget: function (over) {
+      const p = Object.assign({
+        isYou: false, isBot: false, active: true, health: 100, maxHealth: 100, x: 0, y: 0, z: -30,
+        height: 11, crouchVal: 0, team: 2, velocity: { x: 0, z: 0 }
+      }, over || {});
+      game.players.list.push(p);
+      return p;
+    }
+  };
+
+  const previewMode = new URLSearchParams(location.search).has('preview');
+  window.__mock = mock;
+  window.__h = window.qrunkerInstall({
+    overlay: overlay,
+    getAccount: function () { return mock.account; },
+    version: previewMode ? '10.0.11' : '10.0.11-test',
+    build: previewMode ? 'preview' : 'test-build'
+  }, { dev: true });
+  window.__protoBefore = Object.getOwnPropertyNames(Object.prototype).sort().join(',');
+  if (previewMode) {
+    mock.startLoop();
+    setTimeout(function () { try { window.__h.openMenu(); } catch (e) {} }, 160);
+  }
+})();
+</script>
+</body>
+</html>
